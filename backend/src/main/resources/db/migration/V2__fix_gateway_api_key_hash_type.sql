@@ -1,0 +1,2 @@
+ALTER TABLE gateways
+MODIFY COLUMN api_key_hash VARCHAR(64) NOT NULL;
