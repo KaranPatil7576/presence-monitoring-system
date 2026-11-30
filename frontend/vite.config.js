@@ -10,4 +10,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
   },
+  preview: {
+    allowedHosts: [
+      'spirited-illumination-production-4aa70f2c.up.railway.app',
+    ],
+  },
 });
