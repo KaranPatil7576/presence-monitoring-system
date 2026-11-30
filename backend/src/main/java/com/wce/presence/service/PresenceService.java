@@ -1,5 +1,5 @@
 package com.wce.presence.service;
-import com.wce.presence.entity.*; import com.wce.presence.repository.*; import org.springframework.beans.factory.annotation.Value; import org.springframework.messaging.simp.SimpMessagingTemplate; import org.springframework.stereotype.Service; import org.springframework.transaction.annotation.Transactional; import java.time.*; import java.util.*;
+import org.springframework.scheduling.annotation.Scheduled;import com.wce.presence.entity.*; import com.wce.presence.repository.*; import org.springframework.beans.factory.annotation.Value; import org.springframework.messaging.simp.SimpMessagingTemplate; import org.springframework.stereotype.Service; import org.springframework.transaction.annotation.Transactional; import java.time.*; import java.util.*;
 @Service public class PresenceService {
  private final DeviceRepository devices; private final GatewayRepository gateways; private final AssignmentRepository assignments; private final DevicePresenceRepository presences; private final PresenceSessionRepository sessions; private final PresenceEventRepository events; private final SimpMessagingTemplate ws;
  @Value("${app.presence.timeout-seconds:30}") long timeout;
@@ -15,7 +15,30 @@ import com.wce.presence.entity.*; import com.wce.presence.repository.*; import o
   boolean wasPresent=sessions.activeForDevice(id).isPresent(); boolean nowPresent=presences.findByDeviceId(id).stream().anyMatch(x->x.lastSeenAt.isAfter(Instant.now().minusSeconds(timeout)));
   if(nowPresent&&!wasPresent){sessions.save(new PresenceSession(d,t));publish(d,"PRESENT",g,t,o.rssi());}
  }
- @Transactional public void expire(){Instant cutoff=Instant.now().minusSeconds(timeout); for(PresenceSession s:sessions.findByEndedAtIsNull()) {boolean alive=presences.findByDeviceId(s.device.id).stream().anyMatch(p->p.lastSeenAt.isAfter(cutoff)); if(!alive){Instant last=presences.findByDeviceId(s.device.id).stream().map(p->p.lastSeenAt).max(Instant::compareTo).orElse(cutoff); s.endedAt=last.plusSeconds(timeout);sessions.save(s);publish(s.device,"ABSENT",null,s.endedAt,null);}}}
+ @Scheduled(fixedDelay = 5000)
+@Transactional
+public void expire() {
+    Instant cutoff = Instant.now().minusSeconds(timeout);
+
+    for (PresenceSession s : sessions.findByEndedAtIsNull()) {
+        boolean alive = presences.findByDeviceId(s.device.id)
+                .stream()
+                .anyMatch(p -> p.lastSeenAt.isAfter(cutoff));
+
+        if (!alive) {
+            Instant last = presences.findByDeviceId(s.device.id)
+                    .stream()
+                    .map(p -> p.lastSeenAt)
+                    .max(Instant::compareTo)
+                    .orElse(cutoff);
+
+            s.endedAt = last.plusSeconds(timeout);
+            sessions.save(s);
+
+            publish(s.device, "ABSENT", null, s.endedAt, null);
+        }
+    }
+}
  public List<State> currentStates(){List<State> out=new ArrayList<>(); for(DeviceAssignment a:assignments.findAll().stream().filter(x->x.unassignedAt==null).toList()){List<DevicePresence> ps=presences.findByDeviceId(a.device.id);DevicePresence latest=ps.stream().max(Comparator.comparing(p->p.lastSeenAt)).orElse(null);boolean present=ps.stream().anyMatch(p->p.lastSeenAt.isAfter(Instant.now().minusSeconds(timeout)));out.add(new State(a.student.id,a.student.name,a.device.id,present?"PRESENT":"ABSENT",latest==null?null:latest.gateway.id,latest==null?null:latest.lastSeenAt,latest==null?null:latest.rssi));}return out;}
  private void publish(BleDevice d,String status,Gateway g,Instant at,Integer rssi){assignments.activeForDevice(d.id).ifPresent(a->ws.convertAndSend("/topic/presence",new State(a.student.id,a.student.name,d.id,status,g==null?null:g.id,at,rssi)));}
 }
